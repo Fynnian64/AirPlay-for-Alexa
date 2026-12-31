@@ -1,5 +1,8 @@
 # AirPlay for Alexa
 
+> **Hobbyprojekt, per Vibecoding entstanden:** Den Code hat größtenteils eine KI (Claude) geschrieben.
+> Er ist nur mit wenigen Geräten getestet. Nutzung auf eigene Gefahr, ohne Garantie und ohne festen Support.
+
 Home-Assistant-App (früher „Add-on“), die Amazon Echos zu AirPlay-Lautsprechern macht.
 Ohne Cloud, ohne Alexa-Skill, ohne eigenen Server. Nur wer die echte Lautstärke des Echos vom iPhone aus
 stellen will, braucht dafür zusätzlich die Alexa-Integration von Home Assistant.
