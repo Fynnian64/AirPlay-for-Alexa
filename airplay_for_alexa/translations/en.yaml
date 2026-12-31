@@ -1,0 +1,7 @@
+configuration:
+  disconnect_after:
+    name: Disconnect after (seconds)
+    description: How long the Echo stays connected once playback has ended.
+  adapter:
+    name: Bluetooth adapter
+    description: For example hci1. Leave empty for the first adapter.

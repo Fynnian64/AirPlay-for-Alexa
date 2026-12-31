@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AirPlay for Alexa</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f4f5f7, #111417); --card: light-dark(#fff, #1c2126);
+    --text: light-dark(#1a1d21, #e8eaed); --muted: light-dark(#5c6570, #9aa4af); --line: light-dark(#e0e3e7, #2d343b);
+    --accent: light-dark(#0068a8, #5cb8f5); --on-accent: light-dark(#fff, #0b1a26); --bad: light-dark(#b3261e, #ff9d94); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 1.25rem; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  p { margin: 0 0 1rem; color: var(--muted); }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  ul:empty { display: none; }
+  li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .85rem 1rem; }
+  li + li { border-top: 1px solid var(--line); }
+  .info { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .status { display: block; font-size: .875rem; color: var(--muted); }
+  .status.on { color: var(--accent); }
+  .bad { color: var(--bad) !important; }
+  button { font: inherit; font-size: .9rem; min-height: 2.5rem; padding: 0 .9rem; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: transparent; color: inherit; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .settings { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; font-size: .9rem; color: var(--muted); }
+  .settings label { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; }
+  .settings input[type=range] { width: 12rem; accent-color: var(--accent); }
+  .settings input[type=checkbox] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+  .settings select { font: inherit; min-height: 2.25rem; max-width: 100%; border-radius: 8px; padding: 0 .5rem; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+  .settings output { min-width: 4.5rem; font-variant-numeric: tabular-nums; }
+  #message { min-height: 1.5rem; margin-top: 1rem; }
+</style>
+<main>
+  <h1>AirPlay for Alexa</h1>
+  <p id="empty" hidden>Noch kein Echo eingerichtet.</p>
+  <ul id="speakers"></ul>
+
+  <h2>Echo hinzufügen</h2>
+  <p>Sag zum Echo „Alexa, Bluetooth koppeln“ und starte dann die Suche.</p>
+  <button id="scan" class="primary">Echo suchen</button>
+  <p id="message" role="status"></p>
+  <ul id="found"></ul>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+
+  async function api(path, method = "GET", body) {
+    const response = await fetch("api/" + path, { method, body: body && JSON.stringify(body) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
+    return data;
+  }
+
+  function say(text, bad = false) {
+    $("message").textContent = text;
+    $("message").classList.toggle("bad", bad);
+  }
+
+  let busy = false;
+  async function action(text, work) {
+    if (busy) return;
+    busy = true;
+    document.querySelectorAll("button").forEach(b => b.disabled = true);
+    say(text);
+    try { say(await work() || ""); } catch (error) { say(error.message, true); last = ""; }
+    busy = false;
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+    await refresh();
+  }
+
+  function row(name, status, buttons) {
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    info.className = "info";
+    info.append(name);
+    if (status) {
+      const line = document.createElement("span");
+      line.className = "status " + (status.kind || "");
+      line.textContent = status.text;
+      info.append(line);
+    }
+    li.append(info);
+    for (const [label, onclick, primary] of buttons) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.disabled = busy;
+      if (primary) button.className = "primary";
+      button.onclick = onclick;
+      li.append(button);
+    }
+    return li;
+  }
+
+  let echos = null;  // Echos in Home Assistant
+  async function loadEchos() {
+    try { echos = await api("echos"); } catch (error) { say(error.message, true); }
+    last = "";
+  }
+
+  function volumeChoice(s) {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.append(new Option("Nur Ton leiser senden", ""));
+    for (const echo of echos) select.append(new Option(echo.name, echo.id));
+    if (s.volume_entity && !echos.some(e => e.id === s.volume_entity))
+      select.append(new Option(s.volume_entity, s.volume_entity));
+    select.value = s.volume_entity || "";
+    select.disabled = busy;
+    select.onchange = () => action("Speichere …", () =>
+      api(`speakers/${s.id}`, "PATCH", { volume_entity: select.value }).then(() => ""));
+    label.append("Lautstärke stellen an", select);
+    return label;
+  }
+
+  let dragging = false;
+  function settings(s) {
+    const box = document.createElement("div");
+    box.className = "settings";
+    const multi = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = s.airplay2;
+    check.disabled = busy;
+    check.onchange = () => action("Empfänger startet neu …", () =>
+      api(`speakers/${s.id}`, "PATCH", { airplay2: check.checked }).then(() =>
+        "Fertig. Wähle den Echo am iPhone jetzt neu aus."));
+    multi.append(check, "AirPlay 2 (Multiroom)");
+    const delay = document.createElement("label");
+    const range = document.createElement("input");
+    const value = document.createElement("output");
+    Object.assign(range, { type: "range", min: -300, max: 1000, step: 10, value: s.delay_ms });
+    const show = () => value.textContent = `${range.value} ms`;
+    range.oninput = () => { dragging = true; show(); };
+    range.onchange = async () => {
+      try { await api(`speakers/${s.id}`, "PATCH", { delay_ms: +range.value }); }
+      catch (error) { say(error.message, true); }
+      dragging = false;
+    };
+    show();
+    delay.append("Echo früher abspielen", range, value);
+    box.append(multi, delay);
+    if (echos) box.append(volumeChoice(s));
+    if (s.volume_error) {
+      const error = document.createElement("span");
+      error.className = "bad";
+      error.textContent = "Lautstärke: " + s.volume_error;
+      box.append(error);
+    }
+    return box;
+  }
+
+  function status(s) {
+    if (s.error) return { text: s.error, kind: "bad" };
+    if (s.playing) return s.connected ? { text: "Spielt", kind: "on" } : { text: "Verbindet …" };
+    return { text: s.connected ? "Verbunden" : "Bereit" };
+  }
+
+  let last = "";
+  async function refresh() {
+    if (busy || dragging) return;
+    let state;
+    try { state = await api("speakers"); } catch { return; }
+    if (busy || dragging || JSON.stringify(state) === last) return;
+    last = JSON.stringify(state);
+    if (state.error) say("Audiosystem nicht erreichbar: " + state.error, true);
+    $("empty").hidden = state.speakers.length > 0;
+    $("speakers").replaceChildren(...state.speakers.map(s => {
+      const li = row(s.name, status(s), [
+      ["Testton", () => action("Verbinde und spiele Testton …", async () => {
+        await api(`speakers/${s.id}/test`, "POST");
+        return "Testton abgespielt.";
+      })],
+      ["Umbenennen", () => {
+        const name = prompt("Name in AirPlay", s.name);
+        if (name) action("Benenne um …", () => api(`speakers/${s.id}`, "PATCH", { name }).then(() => ""));
+      }],
+      ["Entfernen", () => {
+        if (confirm(`„${s.name}“ entfernen und entkoppeln?`))
+          action("Entferne …", () => api(`speakers/${s.id}`, "DELETE").then(() => ""));
+      }],
+      ]);
+      li.append(settings(s));
+      return li;
+    }));
+  }
+
+  $("scan").onclick = () => action("Suche läuft, das dauert etwa 12 Sekunden …", async () => {
+    const found = await api("scan", "POST");
+    $("found").replaceChildren(...found.map(d => row(d.name, { text: d.mac }, [
+      ["Hinzufügen", () => {
+        const name = prompt("Name in AirPlay", d.name);
+        if (name) action("Kopple …", async () => {
+          await api("speakers", "POST", { mac: d.mac, name });
+          $("found").replaceChildren();
+          return "Fertig. Der Echo erscheint gleich in der AirPlay-Liste.";
+        });
+      }, true],
+    ])));
+    return found.length ? "" : "Nichts gefunden. Ist der Echo im Kopplungsmodus?";
+  });
+
+  loadEchos().then(refresh);
+  setInterval(refresh, 2000);
+</script>
+</html>

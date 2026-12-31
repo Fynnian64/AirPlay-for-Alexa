@@ -1,0 +1,7 @@
+configuration:
+  disconnect_after:
+    name: Trennen nach (Sekunden)
+    description: So lange bleibt der Echo nach dem Ende der Wiedergabe verbunden.
+  adapter:
+    name: Bluetooth-Adapter
+    description: Zum Beispiel hci1. Leer lassen für den ersten Adapter.
